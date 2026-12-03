@@ -72,6 +72,14 @@ func (app *application) routes() http.Handler {
 		app.authenticate(http.HandlerFunc(app.requireActivatedUser(app.listUserReactionsHandler))))
 	mux.Handle("GET /api/v1/ratings/{rating_user_id}/tmdb/{tmdb_id}/reactions/count",
 		app.authenticate(http.HandlerFunc(app.requireActivatedUser(app.getReactionCountForRatingHandler))))
+	mux.Handle("POST /api/v1/reactions/{reaction_id}/comments",
+		app.authenticate(http.HandlerFunc(app.requireActivatedUser(app.createReactionCommentHandler))))
+	mux.Handle("GET /api/v1/reactions/{reaction_id}/comments",
+		app.authenticate(http.HandlerFunc(app.requireActivatedUser(app.listReactionCommentsHandler))))
+	mux.Handle("PATCH /api/v1/reaction-comments/{comment_id}",
+		app.authenticate(http.HandlerFunc(app.requireActivatedUser(app.updateReactionCommentHandler))))
+	mux.Handle("DELETE /api/v1/reaction-comments/{comment_id}",
+		app.authenticate(http.HandlerFunc(app.requireActivatedUser(app.deleteReactionCommentHandler))))
 
 	mux.Handle("GET /api/v1/impact/{user_id}",
 		app.authenticate(http.HandlerFunc(app.requireActivatedUser(app.getImpact))))

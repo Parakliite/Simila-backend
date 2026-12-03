@@ -32,6 +32,159 @@ func (q *Queries) DeleteUserReaction(ctx context.Context, arg DeleteUserReaction
 	return result.RowsAffected()
 }
 
+const getGroupedReactionsForImpact = `-- name: GetGroupedReactionsForImpact :many
+WITH page_groups AS (
+  SELECT
+    user_reactions.rating_user_id,
+    user_reactions.media_id,
+    user_reactions.reaction,
+    MAX(user_reactions.created_at)::timestamptz AS latest_created_at,
+    COUNT(*)::INTEGER AS reaction_count
+  FROM user_reactions
+  WHERE user_reactions.rating_user_id = $1
+  GROUP BY user_reactions.rating_user_id, user_reactions.media_id, user_reactions.reaction
+  HAVING $2::timestamptz = '9999-12-31 23:59:59+00'::timestamptz
+      OR (MAX(user_reactions.created_at), user_reactions.rating_user_id, user_reactions.media_id, user_reactions.reaction) < (
+        $2,
+        $3::UUID,
+        $4::UUID,
+        $5::reaction_type
+      )
+  ORDER BY MAX(user_reactions.created_at) DESC,
+    user_reactions.rating_user_id DESC,
+    user_reactions.media_id DESC,
+    user_reactions.reaction DESC
+  LIMIT $6
+)
+SELECT
+  user_reactions.id,
+  user_reactions.reactor_user_id,
+  reactor.name AS reactor_name,
+  COALESCE(reactor.profile_picture_url, '') AS reactor_profile_picture_url,
+  page_groups.rating_user_id,
+  rating_user.name AS rating_user_name,
+  COALESCE(rating_user.profile_picture_url, '') AS rating_user_profile_picture_url,
+  page_groups.media_id,
+  media.tmdb_id,
+  media.title,
+  media.original_title,
+  media.poster_path,
+  media.backdrop_path,
+  media.media_type,
+  user_ratings.rating_value,
+  user_ratings.watched_date,
+  user_ratings.created_at AS rating_created_at,
+  user_ratings.updated_at AS rating_updated_at,
+  page_groups.reaction,
+  page_groups.latest_created_at AS created_at,
+  user_reactions.updated_at,
+  page_groups.reaction_count
+FROM page_groups
+JOIN user_reactions
+  ON user_reactions.rating_user_id = page_groups.rating_user_id
+ AND user_reactions.media_id = page_groups.media_id
+ AND user_reactions.reaction = page_groups.reaction
+JOIN users AS reactor ON reactor.id = user_reactions.reactor_user_id
+JOIN users AS rating_user ON rating_user.id = page_groups.rating_user_id
+JOIN media ON media.id = page_groups.media_id
+JOIN user_ratings
+  ON user_ratings.user_id = page_groups.rating_user_id
+ AND user_ratings.media_id = page_groups.media_id
+ORDER BY page_groups.latest_created_at DESC,
+  page_groups.rating_user_id DESC,
+  page_groups.media_id DESC,
+  page_groups.reaction DESC,
+  user_reactions.created_at DESC,
+  user_reactions.id DESC
+`
+
+type GetGroupedReactionsForImpactParams struct {
+	RatingUserID       uuid.UUID
+	CursorCreatedAt    time.Time
+	CursorRatingUserID uuid.UUID
+	CursorMediaID      uuid.UUID
+	CursorReaction     ReactionType
+	RowLimit           int32
+}
+
+type GetGroupedReactionsForImpactRow struct {
+	ID                          uuid.UUID
+	ReactorUserID               uuid.UUID
+	ReactorName                 string
+	ReactorProfilePictureUrl    string
+	RatingUserID                uuid.UUID
+	RatingUserName              string
+	RatingUserProfilePictureUrl string
+	MediaID                     uuid.UUID
+	TmdbID                      int32
+	Title                       string
+	OriginalTitle               string
+	PosterPath                  string
+	BackdropPath                string
+	MediaType                   string
+	RatingValue                 int32
+	WatchedDate                 sql.NullTime
+	RatingCreatedAt             time.Time
+	RatingUpdatedAt             time.Time
+	Reaction                    ReactionType
+	CreatedAt                   time.Time
+	UpdatedAt                   time.Time
+	ReactionCount               int32
+}
+
+func (q *Queries) GetGroupedReactionsForImpact(ctx context.Context, arg GetGroupedReactionsForImpactParams) ([]GetGroupedReactionsForImpactRow, error) {
+	rows, err := q.db.QueryContext(ctx, getGroupedReactionsForImpact,
+		arg.RatingUserID,
+		arg.CursorCreatedAt,
+		arg.CursorRatingUserID,
+		arg.CursorMediaID,
+		arg.CursorReaction,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetGroupedReactionsForImpactRow
+	for rows.Next() {
+		var i GetGroupedReactionsForImpactRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReactorUserID,
+			&i.ReactorName,
+			&i.ReactorProfilePictureUrl,
+			&i.RatingUserID,
+			&i.RatingUserName,
+			&i.RatingUserProfilePictureUrl,
+			&i.MediaID,
+			&i.TmdbID,
+			&i.Title,
+			&i.OriginalTitle,
+			&i.PosterPath,
+			&i.BackdropPath,
+			&i.MediaType,
+			&i.RatingValue,
+			&i.WatchedDate,
+			&i.RatingCreatedAt,
+			&i.RatingUpdatedAt,
+			&i.Reaction,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ReactionCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getReactionCountForRating = `-- name: GetReactionCountForRating :one
 SELECT COUNT(*) AS reaction_count
 FROM user_reactions

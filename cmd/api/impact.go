@@ -1,13 +1,51 @@
 package main
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/parakliite/simila/internal/data"
+	"github.com/parakliite/simila/internal/database"
 )
+
+type impactCursor struct {
+	CreatedAt    time.Time             `json:"created_at"`
+	RatingUserID uuid.UUID             `json:"rating_user_id"`
+	MediaID      uuid.UUID             `json:"media_id"`
+	Reaction     database.ReactionType `json:"reaction"`
+}
+
+func encodeImpactCursor(cursor impactCursor) string {
+	payload, _ := json.Marshal(cursor)
+	return base64.RawURLEncoding.EncodeToString(payload)
+}
+
+func decodeImpactCursor(value string) (impactCursor, error) {
+	payload, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return impactCursor{}, errors.New("malformed cursor")
+	}
+	var cursor impactCursor
+	if err := json.Unmarshal(payload, &cursor); err != nil || cursor.CreatedAt.IsZero() ||
+		cursor.RatingUserID == uuid.Nil || cursor.MediaID == uuid.Nil || !validImpactReaction(cursor.Reaction) {
+		return impactCursor{}, errors.New("malformed cursor")
+	}
+	return cursor, nil
+}
+
+func validImpactReaction(reaction database.ReactionType) bool {
+	switch reaction {
+	case database.ReactionTypeWatchedBecauseOfYou, database.ReactionTypeGreatPick,
+		database.ReactionTypeCurious, database.ReactionTypeHotTake:
+		return true
+	default:
+		return false
+	}
+}
 
 func (app *application) getImpact(w http.ResponseWriter, req *http.Request) {
 	user := app.contextGetUser(req)
@@ -31,72 +69,45 @@ func (app *application) getImpact(w http.ResponseWriter, req *http.Request) {
 
 	cursorStr := app.readString(qs, "cursor", "")
 	cursorCreatedAt := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-	cursorReactorUserID := maxCursorUUID
+	cursorRatingUserID := uuid.Nil
+	cursorMediaID := uuid.Nil
+	cursorReaction := database.ReactionTypeHotTake
 
 	if cursorStr != "" {
-		cursorReactorUserID, cursorCreatedAt, err = app.decodeCursor(cursorStr)
-		if err != nil {
-			app.badRequestResponse(w, req, err)
+		cursor, decodeErr := decodeImpactCursor(cursorStr)
+		if decodeErr != nil {
+			app.badRequestResponse(w, req, decodeErr)
 			return
 		}
+		cursorCreatedAt = cursor.CreatedAt
+		cursorRatingUserID = cursor.RatingUserID
+		cursorMediaID = cursor.MediaID
+		cursorReaction = cursor.Reaction
 	}
 
-	reactions, err := app.models.Reactions.GetUserReactionsForTargetUser(
+	groupedReactions, err := app.models.ReactionImpact.GetGroupedReactionsForImpact(
 		req.Context(),
 		ratingUserID,
 		cursorCreatedAt,
-		cursorReactorUserID, limit+1)
+		cursorRatingUserID,
+		cursorMediaID,
+		cursorReaction,
+		limit+1,
+	)
 	if err != nil {
 		app.serverErrorResponse(w, req, err)
 		return
 	}
 
 	var nextCursor *string
-	if len(reactions) > int(limit) {
-		reactions = reactions[:limit]
-		last := reactions[len(reactions)-1]
-		c := app.encodeCursor(last.Reactor.ID, last.CreatedAt)
-		nextCursor = &c
-	}
-
-	type ReactionGroupkey struct {
-		RatingUserID uuid.UUID
-		MediaID      uuid.UUID
-		ReactionType string
-	}
-
-	groups := make(map[ReactionGroupkey]int)
-	groupedReactions := []data.ReactionAggregated{}
-
-	for _, reaction := range reactions {
-		key := ReactionGroupkey{
-			RatingUserID: reaction.RatingUser.ID,
-			MediaID:      reaction.Media.ID,
-			ReactionType: string(reaction.Reaction),
-		}
-
-		idx, exists := groups[key]
-		if !exists {
-			newReaction := data.ReactionAggregated{
-				Type:       data.SingleReaction,
-				ID:         reaction.ID,
-				Reaction:   reaction.Reaction,
-				CreatedAt:  reaction.CreatedAt,
-				UpdatedAt:  reaction.UpdatedAt,
-				RatingUser: reaction.RatingUser,
-				Media:      reaction.Media,
-				Rating:     reaction.Rating,
-				Count:      1,
-				Reactors:   []data.ReactionUser{reaction.Reactor},
-			}
-
-			groupedReactions = append(groupedReactions, newReaction)
-			groups[key] = len(groupedReactions) - 1
-		} else {
-			groupedReactions[idx].Reactors = append(groupedReactions[idx].Reactors, reaction.Reactor)
-			groupedReactions[idx].Type = data.GroupedReaction
-			groupedReactions[idx].Count++
-		}
+	if len(groupedReactions) > int(limit) {
+		groupedReactions = groupedReactions[:limit]
+		last := groupedReactions[len(groupedReactions)-1]
+		cursor := encodeImpactCursor(impactCursor{
+			CreatedAt: last.CreatedAt, RatingUserID: last.RatingUser.ID,
+			MediaID: last.Media.ID, Reaction: last.Reaction,
+		})
+		nextCursor = &cursor
 	}
 
 	err = app.writeJSON(w, http.StatusOK, envelope{"impact": groupedReactions, "next_cursor": nextCursor}, nil)

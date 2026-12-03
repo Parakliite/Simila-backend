@@ -110,6 +110,24 @@ type ReactionQuerier interface {
 	) ([]ReactionWithDetails, error)
 }
 
+type ReactionCommentQuerier interface {
+	CreateReactionComment(ctx context.Context, reactionID, userID uuid.UUID, body string) (ReactionComment, error)
+	UpdateReactionComment(ctx context.Context, id, userID uuid.UUID, body string) (ReactionComment, error)
+	DeleteReactionComment(ctx context.Context, id, userID uuid.UUID) error
+	ListReactionComments(ctx context.Context, reactionID uuid.UUID, cursorCreatedAt time.Time, cursorID uuid.UUID, limit int32) ([]ReactionComment, error)
+}
+
+type ReactionImpactQuerier interface {
+	GetGroupedReactionsForImpact(
+		ctx context.Context,
+		ratingUserID uuid.UUID,
+		cursorCreatedAt time.Time,
+		cursorRatingUserID, cursorMediaID uuid.UUID,
+		cursorReaction database.ReactionType,
+		limit int32,
+	) ([]ReactionAggregated, error)
+}
+
 type WatchlistQuerier interface {
 	InsertMediaToWatchlist(ctx context.Context, watchlist Watchlist) (Watchlist, error)
 	UpdateWatchlistItemStatus(
@@ -167,17 +185,19 @@ type HomeQuerier interface {
 }
 
 type Models struct {
-	Movies          MediaQuerier
-	Users           UserQuerier
-	Tokens          TokenQuerier
-	Ratings         RatingQuerier
-	Matches         MatchQuerier
-	Reactions       ReactionQuerier
-	Watchlist       WatchlistQuerier
-	Discovery       DiscoveryQuerier
-	Recommendations RecommendationsQuerier
-	Home            HomeQuerier
-	Onboarding      OnboardingQuerier
+	Movies           MediaQuerier
+	Users            UserQuerier
+	Tokens           TokenQuerier
+	Ratings          RatingQuerier
+	Matches          MatchQuerier
+	Reactions        ReactionQuerier
+	ReactionComments ReactionCommentQuerier
+	ReactionImpact   ReactionImpactQuerier
+	Watchlist        WatchlistQuerier
+	Discovery        DiscoveryQuerier
+	Recommendations  RecommendationsQuerier
+	Home             HomeQuerier
+	Onboarding       OnboardingQuerier
 }
 
 func NewModels(db *sql.DB) Models {
@@ -205,6 +225,14 @@ func NewModels(db *sql.DB) Models {
 			q:  dbQueries,
 		},
 		Reactions: ReactionModel{
+			DB: db,
+			q:  dbQueries,
+		},
+		ReactionComments: ReactionCommentModel{
+			DB: db,
+			q:  dbQueries,
+		},
+		ReactionImpact: ReactionImpactModel{
 			DB: db,
 			q:  dbQueries,
 		},

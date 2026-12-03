@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,7 +26,19 @@ func (app *application) writeJSON(
 	data envelope,
 	headers http.Header,
 ) error {
-	js, err := json.MarshalIndent(data, "", "\t")
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var response any
+	if err := decoder.Decode(&response); err != nil {
+		return err
+	}
+	resolveTMDBImagePaths(response)
+
+	js, err := json.MarshalIndent(response, "", "\t")
 	if err != nil {
 		return err
 	}
@@ -39,6 +52,37 @@ func (app *application) writeJSON(
 
 	_, err = w.Write(js)
 	return err
+}
+
+var tmdbImagePathFields = map[string]struct{}{
+	"poster_path":   {},
+	"backdrop_path": {},
+}
+
+func tmdbImageURL(path string) string {
+	if path == "" || strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		return path
+	}
+	return "https://image.tmdb.org/t/p/original/" + strings.TrimLeft(path, "/")
+}
+
+func resolveTMDBImagePaths(value any) {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, field := range value {
+			if _, isTMDBImagePath := tmdbImagePathFields[key]; isTMDBImagePath {
+				if path, ok := field.(string); ok {
+					value[key] = tmdbImageURL(path)
+				}
+				continue
+			}
+			resolveTMDBImagePaths(field)
+		}
+	case []any:
+		for _, field := range value {
+			resolveTMDBImagePaths(field)
+		}
+	}
 }
 
 func (app *application) readIDParam(req *http.Request) (int32, error) {
