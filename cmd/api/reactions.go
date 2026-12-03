@@ -28,6 +28,18 @@ func (app *application) upsertReactionHandler(w http.ResponseWriter, req *http.R
 		return
 	}
 
+	matchExists, err := app.models.Matches.CheckMatchExists(req.Context(), user.ID, input.RatingUserID)
+	if err != nil {
+		app.logger.PrintError(err, nil)
+		app.serverErrorResponse(w, req, fmt.Errorf("an error occurred"))
+		return
+	}
+
+	if !matchExists {
+		app.badRequestResponse(w, req, fmt.Errorf("you must be matched with a user to react to their rating"))
+		return
+	}
+
 	v := validator.New()
 	data.ValidateReactionType(v, input.Reaction)
 	if input.RatingUserID == uuid.Nil {
