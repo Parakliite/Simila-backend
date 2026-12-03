@@ -16,6 +16,7 @@ import (
 
 func TestUpsertReaction_ValidInput(t *testing.T) {
 	app := newTestApp("")
+	app.models.Matches.(*mockMatchModel).matchExists = true
 	user := newTestUser("Alice", "alice@example.com", "password123", true)
 	ratingUserID := uuid.New()
 
@@ -56,6 +57,7 @@ func TestUpsertReaction_ValidInput(t *testing.T) {
 
 func TestUpsertReaction_InvalidReaction(t *testing.T) {
 	app := newTestApp("")
+	app.models.Matches.(*mockMatchModel).matchExists = true
 	user := newTestUser("Alice", "alice@example.com", "password123", true)
 
 	body := fmt.Sprintf(
@@ -70,6 +72,27 @@ func TestUpsertReaction_InvalidReaction(t *testing.T) {
 
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422, got %d: %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestUpsertReaction_RequiresMatch(t *testing.T) {
+	app := newTestApp("")
+	user := newTestUser("Alice", "alice@example.com", "password123", true)
+	body := fmt.Sprintf(
+		`{"rating_user_id":"%s","tmdb_id":550,"media_type":"movie","reaction":"great_pick"}`,
+		uuid.New(),
+	)
+	req := httptest.NewRequest("PUT", "/api/v1/reactions", strings.NewReader(body))
+	req = withUser(req, user)
+	rr := httptest.NewRecorder()
+
+	app.upsertReactionHandler(rr, req)
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "you must be matched with a user") {
+		t.Fatalf("expected match validation error, got %s", rr.Body.String())
 	}
 }
 
